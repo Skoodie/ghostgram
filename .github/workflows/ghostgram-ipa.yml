@@ -15,7 +15,11 @@ on:
 
 jobs:
   build-ipa:
-    runs-on: xcode-27
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [xcode-27, macos-latest]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 360
 
     steps:
@@ -43,6 +47,7 @@ jobs:
           fi
           xcode-select -p
           xcodebuild -version
+          ls -d /Applications/Xcode*.app || true
           df -h
 
       - name: Create ghostgram-configuration.json
@@ -116,7 +121,7 @@ jobs:
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Ghostgram-unsigned-ipa
+          name: Ghostgram-unsigned-ipa-${{ matrix.runner }}
           path: build-output/ipa/Ghostgram-unsigned.ipa
           if-no-files-found: error
           retention-days: 14
