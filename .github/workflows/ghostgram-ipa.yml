@@ -1,0 +1,122 @@
+name: Build Ghostgram IPA (Feather-ready)
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_number:
+        description: "Build number"
+        required: false
+        default: "1"
+      strip_extensions:
+        description: "Удалить PlugIns/*.appex (если обычный wildcard .mobileprovision ругается на расширения)"
+        type: boolean
+        required: false
+        default: false
+
+jobs:
+  build-ipa:
+    runs-on: xcode-27
+    timeout-minutes: 360
+
+    steps:
+      - name: Check secrets
+        env:
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+        run: |
+          if [ -z "$TG_API_ID" ] || [ -z "$TG_API_HASH" ]; then
+            echo "::error::Добавь секреты TG_API_ID и TG_API_HASH в Settings -> Secrets and variables -> Actions"
+            exit 1
+          fi
+
+      - name: Checkout repository with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Select Xcode 27.1 (if available)
+        run: |
+          set -euo pipefail
+          if [ -d "/Applications/Xcode_27.1.app/Contents/Developer" ]; then
+            sudo xcode-select -s /Applications/Xcode_27.1.app/Contents/Developer
+          fi
+          xcode-select -p
+          xcodebuild -version
+          df -h
+
+      - name: Create ghostgram-configuration.json
+        env:
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os
+          cfg = {
+              "bundle_id": "ph.telegra.Telegraph",
+              "api_id": str(os.environ["TG_API_ID"]).strip(),
+              "api_hash": str(os.environ["TG_API_HASH"]).strip(),
+              "team_id": "C67CF9S4VU",
+              "app_center_id": "0",
+              "is_internal_build": "false",
+              "is_appstore_build": "false",
+              "appstore_id": "0",
+              "app_specific_url_scheme": "tg",
+              "premium_iap_product_id": "",
+              "enable_siri": False,
+              "enable_icloud": False,
+          }
+          with open("build-system/ghostgram-configuration.json", "w") as f:
+              json.dump(cfg, f, indent=2)
+          PY
+
+      - name: Import fake certificate & apply Ghostgram patches
+        run: |
+          set -euo pipefail
+          python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
+          build-system/GGXcodeConfig.sh
+          GG_PATCHES_ONLY=1 build-system/GGBuild.sh
+
+      - name: Build Ghostgram IPA (no WatchApp)
+        env:
+          BUILD_NUMBER: ${{ inputs.build_number }}
+        run: |
+          set -euo pipefail
+          mkdir -p build-output/ipa
+          python3 -u build-system/Make/Make.py \
+            --overrideXcodeVersion \
+            --cacheDir "$HOME/telegram-bazel-cache" \
+            build \
+            --configurationPath="build-system/ghostgram-configuration.json" \
+            --codesigningInformationPath="build-system/fake-codesigning" \
+            --buildNumber="$BUILD_NUMBER" \
+            --configuration=release_arm64 \
+            --outputBuildArtifactsPath="build-output/ipa"
+
+          mv -f build-output/ipa/Telegram.ipa build-output/ipa/Ghostgram-unsigned.ipa
+
+      - name: Remove Watch app (and optionally PlugIns) for clean Feather signing
+        env:
+          STRIP_EXTENSIONS: ${{ inputs.strip_extensions }}
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/ipa_work && mkdir -p /tmp/ipa_work
+          unzip -q build-output/ipa/Ghostgram-unsigned.ipa -d /tmp/ipa_work
+          rm -rf /tmp/ipa_work/Payload/*.app/Watch
+          if [ "$STRIP_EXTENSIONS" = "true" ]; then
+            echo "Removing PlugIns/*.appex..."
+            rm -rf /tmp/ipa_work/Payload/*.app/PlugIns
+          fi
+          rm -f build-output/ipa/Ghostgram-unsigned.ipa
+          (cd /tmp/ipa_work && zip -qr "$GITHUB_WORKSPACE/build-output/ipa/Ghostgram-unsigned.ipa" Payload)
+          rm -rf /tmp/ipa_work
+          ls -lh build-output/ipa/Ghostgram-unsigned.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ghostgram-unsigned-ipa
+          path: build-output/ipa/Ghostgram-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
