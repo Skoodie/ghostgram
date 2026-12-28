@@ -76,6 +76,42 @@ jobs:
               json.dump(cfg, f, indent=2)
           PY
 
+      - name: Refresh expired fake provisioning profiles
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/fake_sign
+          P12="build-system/fake-codesigning/certs/SelfSigned.p12"
+          if openssl pkcs12 -legacy -in "$P12" -passin pass: -nodes -nocerts -out /tmp/fake_sign/key.pem 2>/dev/null; then
+            openssl pkcs12 -legacy -in "$P12" -passin pass: -nokeys -clcerts -out /tmp/fake_sign/cert.pem
+          else
+            openssl pkcs12 -in "$P12" -passin pass: -nodes -nocerts -out /tmp/fake_sign/key.pem
+            openssl pkcs12 -in "$P12" -passin pass: -nokeys -clcerts -out /tmp/fake_sign/cert.pem
+          fi
+          for p in build-system/fake-codesigning/profiles/*.mobileprovision; do
+            security cms -D -i "$p" > /tmp/fake_sign/profile.plist
+            python3 - /tmp/fake_sign/profile.plist <<'PY'
+          import datetime, plistlib, sys
+          path = sys.argv[1]
+          with open(path, "rb") as f:
+              data = plistlib.load(f)
+          data["ExpirationDate"] = datetime.datetime(2030, 10, 1, 0, 0, 0)
+          with open(path, "wb") as f:
+              plistlib.dump(data, f, fmt=plistlib.FMT_XML)
+          PY
+            openssl cms -sign -nodetach -binary -md sha256 \
+              -in /tmp/fake_sign/profile.plist \
+              -signer /tmp/fake_sign/cert.pem \
+              -inkey /tmp/fake_sign/key.pem \
+              -outform DER -out "$p"
+            python3 - "$p" <<'PY'
+          import plistlib, subprocess, sys
+          raw = subprocess.check_output(["security", "cms", "-D", "-i", sys.argv[1]])
+          data = plistlib.loads(raw)
+          print(f"OK {sys.argv[1]} -> ExpirationDate={data['ExpirationDate']}")
+          PY
+          done
+          rm -rf /tmp/fake_sign
+
       - name: Import fake certificate & apply Ghostgram patches
         run: |
           set -euo pipefail
