@@ -112,7 +112,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import re
+          import ast, re
           p = "build-system/lean/lean.bzl"
           with open(p, "r", encoding="utf-8") as f:
               s = f.read()
@@ -120,14 +120,15 @@ jobs:
           repl = (
               "def _lean_proof_check_impl(ctx):\n"
               "    stamp = ctx.actions.declare_file(ctx.attr.name + \".stamp\")\n"
-              "    ctx.actions.write(output = stamp, content = \"skipped in CI\\n\")\n"
+              "    ctx.actions.write(output = stamp, content = \"skipped in CI\")\n"
               "    return [DefaultInfo(files = depset([stamp]))]\n"
           )
           ns, n = re.subn(pat, repl, s, count=1, flags=re.S)
           assert n == 1, f"Expected 1 _lean_proof_check_impl match, got {n}"
+          ast.parse(ns, filename=p)
           with open(p, "w", encoding="utf-8") as f:
               f.write(ns)
-          print("Patched build-system/lean/lean.bzl: LeanProofCheck skipped (empty stamp written)")
+          print("Patched & syntax-verified build-system/lean/lean.bzl")
           PY
 
       - name: Import fake certificate & apply Ghostgram patches
