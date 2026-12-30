@@ -15,7 +15,7 @@ on:
 
 jobs:
   build-ipa:
-    runs-on: xcode-27
+    runs-on: macos-15
     timeout-minutes: 360
 
     steps:
@@ -35,16 +35,19 @@ jobs:
           submodules: recursive
           fetch-depth: 1
 
-      - name: Select Xcode 27.1 (if available)
+      - name: Select Xcode 26.3 (if available)
         run: |
           set -euo pipefail
-          if [ -d "/Applications/Xcode_27.1.app/Contents/Developer" ]; then
-            sudo xcode-select -s /Applications/Xcode_27.1.app/Contents/Developer
+          if [ -d "/Applications/Xcode_26.3.app/Contents/Developer" ]; then
+            sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
           fi
           xcode-select -p
           xcodebuild -version
           ls -d /Applications/Xcode*.app || true
           df -h
+
+      - name: Install build dependencies
+        run: brew install ccache gperf
 
       - name: Create ghostgram-configuration.json
         env:
