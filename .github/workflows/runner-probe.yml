@@ -1,0 +1,32 @@
+name: Ghostgram macOS runner probe
+on:
+  push:
+    branches: [ci/runner-probe-3mac]
+    paths: [.github/workflows/runner-probe.yml]
+permissions: {}
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        os: [xcode-27, macos-26, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - name: Check host and Xcode without checkout
+        shell: bash
+        run: |
+          {
+            echo "Architecture $(uname -m)"
+            echo "macOS $(sw_vers -productVersion)"
+            echo "RAM bytes $(sysctl -n hw.memsize)"
+            df -h "$RUNNER_TEMP"
+            xcodebuild -version
+            xcodebuild -showsdks
+            for app in /Applications/Xcode*.app; do
+              echo "$app"
+              /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist" || true
+            done
+          } | tee "$RUNNER_TEMP/probe.txt"
+          cat "$RUNNER_TEMP/probe.txt" >> "$GITHUB_STEP_SUMMARY"
